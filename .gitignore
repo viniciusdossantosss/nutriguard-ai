@@ -8,6 +8,7 @@
 !.env.example
 
 # Python (ai-service-python)
+.idea/
 .venv/
 venv/
 __pycache__/

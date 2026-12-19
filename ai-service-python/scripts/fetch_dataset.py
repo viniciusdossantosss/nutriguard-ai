@@ -4,43 +4,51 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-import pandas as pd
+import pandas
 
 # 1. Pastas e configurações básicas
 pasta_scripts = Path(__file__).parent
 pasta_base = pasta_scripts.parent
-PASTA_DATA = pasta_base / "data"
+PASTA_DADOS = pasta_base / "data"
 
-ARQUIVO_CSV = PASTA_DATA / "openfoodfacts_brazil.csv"
-ARQUIVO_METADADOS = PASTA_DATA / "dataset_metadata.json"
+ARQUIVO_CSV = PASTA_DADOS / "openfoodfacts_brazil.csv"
+ARQUIVO_METADADOS = PASTA_DADOS / "dataset_metadata.json"
 
-API_URL = "https://world.openfoodfacts.org/api/v2/search"
-HEADERS = {"User-Agent": "NutriGuardAI/1.0 (Projeto Integrador Sprint 08)"}
+URL_API = "https://world.openfoodfacts.org/api/v2/search"
+CABECALHOS = {"User-Agent": "NutriGuardAI/1.0 (Projeto Integrador Sprint 08)"}
 
 NOTAS = ["a", "b", "c", "d", "e"]
-PAGE_SIZE = 100
+TAMANHO_PAGINA = 100
 PAGINAS_POR_NOTA = 5  # 5 páginas x 100 = até 500 produtos por nota (~2.500 no total)
 PAUSA_SEGUNDOS = 6.5  # limite oficial da API: 10 requisições por minuto
+TEMPO_LIMITE_SEGUNDOS = 30
 
-FIELDS = (
+# Esses nomes ficam em inglês porque são os campos exigidos pela API da Open Food Facts
+CAMPOS_API = (
     "code,product_name,brands,categories_tags,"
     "nutriscore_grade,nova_group,additives_n,nutriments"
 )
 
 
 # 2. Busca 1 página na API (com até 3 tentativas se der erro)
-def buscar_pagina(nota, pagina, page_size=PAGE_SIZE):
-    params = {
+def buscar_pagina(nota, pagina, tamanho_pagina=TAMANHO_PAGINA):
+    # As chaves abaixo ficam em inglês porque são os nomes que a API espera
+    parametros = {
         "countries_tags_en": "brazil",
         "nutrition_grades_tags": nota,
         "page": pagina,
-        "page_size": page_size,
-        "fields": FIELDS,
+        "page_size": tamanho_pagina,
+        "fields": CAMPOS_API,
     }
 
     for tentativa in range(1, 4):
         try:
-            resposta = httpx.get(API_URL, headers=HEADERS, params=params, timeout=30)
+            resposta = httpx.get(
+                URL_API,
+                headers=CABECALHOS,
+                params=parametros,
+                timeout=TEMPO_LIMITE_SEGUNDOS,
+            )
 
             if resposta.status_code == 200:
                 return resposta.json()
@@ -56,7 +64,7 @@ def buscar_pagina(nota, pagina, page_size=PAGE_SIZE):
     return None
 
 
-# 3. Converte texto/número para float (ou devolve None se vier vazio)
+# 3. Converte texto/número para decimal (ou devolve None se vier vazio)
 def converter_numero(valor):
     if valor is None or valor == "":
         return None
@@ -66,12 +74,12 @@ def converter_numero(valor):
         return None
 
 
-# 4. Pega só os campos que vamos usar de cada produto
+# 4. Pega só os campos que vamos usar de cada produto retornado pela API
 def extrair_produto(produto):
-    code = produto.get("code")
+    codigo = produto.get("code")
     nota = produto.get("nutriscore_grade")
 
-    if not code or not nota:
+    if not codigo or not nota:
         return None
 
     nota = str(nota).strip().lower()
@@ -87,41 +95,41 @@ def extrair_produto(produto):
         categorias = []
 
     # Calorias (se faltar kcal, calcula a partir de kJ)
-    energy_kcal = converter_numero(nutrientes.get("energy-kcal_100g"))
-    if energy_kcal is None:
-        energy_kj = converter_numero(nutrientes.get("energy-kj_100g"))
-        if energy_kj is not None:
-            energy_kcal = round(energy_kj / 4.184, 2)
+    calorias_kcal = converter_numero(nutrientes.get("energy-kcal_100g"))
+    if calorias_kcal is None:
+        energia_kj = converter_numero(nutrientes.get("energy-kj_100g"))
+        if energia_kj is not None:
+            calorias_kcal = round(energia_kj / 4.184, 2)
 
     # Sódio (se faltar sódio, calcula a partir do sal)
-    sodium = converter_numero(nutrientes.get("sodium_100g"))
-    if sodium is None:
-        salt = converter_numero(nutrientes.get("salt_100g"))
-        if salt is not None:
-            sodium = round(salt / 2.5, 4)
+    sodio = converter_numero(nutrientes.get("sodium_100g"))
+    if sodio is None:
+        sal = converter_numero(nutrientes.get("salt_100g"))
+        if sal is not None:
+            sodio = round(sal / 2.5, 4)
 
-    fat = converter_numero(nutrientes.get("fat_100g"))
-    saturated_fat = converter_numero(nutrientes.get("saturated-fat_100g"))
-    carbohydrates = converter_numero(nutrientes.get("carbohydrates_100g"))
-    sugars = converter_numero(nutrientes.get("sugars_100g"))
-    fiber = converter_numero(nutrientes.get("fiber_100g"))
-    proteins = converter_numero(nutrientes.get("proteins_100g"))
+    gorduras_totais = converter_numero(nutrientes.get("fat_100g"))
+    gorduras_saturadas = converter_numero(nutrientes.get("saturated-fat_100g"))
+    carboidratos = converter_numero(nutrientes.get("carbohydrates_100g"))
+    acucares = converter_numero(nutrientes.get("sugars_100g"))
+    fibras = converter_numero(nutrientes.get("fiber_100g"))
+    proteinas = converter_numero(nutrientes.get("proteins_100g"))
 
     # Se os 6 nutrientes principais vierem vazios, ignora o produto
     if (
-        energy_kcal is None
-        and sugars is None
-        and saturated_fat is None
-        and sodium is None
-        and fiber is None
-        and proteins is None
+        calorias_kcal is None
+        and acucares is None
+        and gorduras_saturadas is None
+        and sodio is None
+        and fibras is None
+        and proteinas is None
     ):
         return None
 
     if "en:beverages" in categorias:
-        is_beverage = 1
+        eh_bebida = 1
     else:
-        is_beverage = 0
+        eh_bebida = 0
 
     nome = produto.get("product_name")
     if nome is None:
@@ -131,33 +139,33 @@ def extrair_produto(produto):
     if marca is None:
         marca = ""
 
-    frutas_legumes = converter_numero(
+    frutas_verduras = converter_numero(
         nutrientes.get("fruits-vegetables-nuts-estimate-from-ingredients_100g")
     )
 
     return {
-        "code": str(code).strip(),
-        "product_name": str(nome).strip(),
-        "brands": str(marca).strip(),
-        "nutriscore_grade": nota,
-        "energy_kcal_100g": energy_kcal,
-        "fat_100g": fat,
-        "saturated_fat_100g": saturated_fat,
-        "carbohydrates_100g": carbohydrates,
-        "sugars_100g": sugars,
-        "fiber_100g": fiber,
-        "proteins_100g": proteins,
-        "sodium_100g": sodium,
-        "additives_n": converter_numero(produto.get("additives_n")),
-        "nova_group": converter_numero(produto.get("nova_group")),
-        "is_beverage": is_beverage,
-        "fruits_vegetables_nuts_est_100g": frutas_legumes,
+        "codigo": str(codigo).strip(),
+        "nome_produto": str(nome).strip(),
+        "marca": str(marca).strip(),
+        "nota_nutriscore": nota,
+        "calorias_kcal_100g": calorias_kcal,
+        "gorduras_totais_100g": gorduras_totais,
+        "gorduras_saturadas_100g": gorduras_saturadas,
+        "carboidratos_100g": carboidratos,
+        "acucares_100g": acucares,
+        "fibras_100g": fibras,
+        "proteinas_100g": proteinas,
+        "sodio_100g": sodio,
+        "qtd_aditivos": converter_numero(produto.get("additives_n")),
+        "grupo_nova": converter_numero(produto.get("nova_group")),
+        "eh_bebida": eh_bebida,
+        "frutas_verduras_oleaginosas_100g": frutas_verduras,
     }
 
 
 # 5. Coleta todas as páginas das 5 notas e salva o CSV + metadados
 def coletar_e_salvar():
-    PASTA_DATA.mkdir(parents=True, exist_ok=True)
+    PASTA_DADOS.mkdir(parents=True, exist_ok=True)
 
     produtos_coletados = []
     codigos_vistos = set()  # guarda os códigos já salvos para evitar repetição
@@ -195,32 +203,32 @@ def coletar_e_salvar():
                     descartados_invalidos += 1
                     continue
 
-                if linha["code"] in codigos_vistos:
+                if linha["codigo"] in codigos_vistos:
                     descartados_duplicados += 1
                     continue
 
-                codigos_vistos.add(linha["code"])
+                codigos_vistos.add(linha["codigo"])
                 produtos_coletados.append(linha)
-                coletados_por_nota[linha["nutriscore_grade"]] += 1
+                coletados_por_nota[linha["nota_nutriscore"]] += 1
 
             # Se vieram menos produtos que o tamanho da página, acabaram as páginas
-            if len(lista_produtos) < PAGE_SIZE:
+            if len(lista_produtos) < TAMANHO_PAGINA:
                 break
 
     if len(produtos_coletados) == 0:
         print("Nenhum produto foi coletado. Verifique sua conexão e tente novamente.")
         return
 
-    tabela = pd.DataFrame(produtos_coletados)
+    tabela = pandas.DataFrame(produtos_coletados)
     tabela.to_csv(ARQUIVO_CSV, index=False, encoding="utf-8")
 
     metadados = {
         "data_coleta_utc": datetime.now(timezone.utc).isoformat(),
         "fonte": "Open Food Facts API v2",
-        "endpoint": API_URL,
+        "endpoint": URL_API,
         "pais": "brazil",
         "paginas_por_nota": PAGINAS_POR_NOTA,
-        "page_size": PAGE_SIZE,
+        "tamanho_pagina": TAMANHO_PAGINA,
         "total_disponivel_por_nota": total_disponivel_por_nota,
         "coletados_por_nota": coletados_por_nota,
         "total_coletado": len(produtos_coletados),
